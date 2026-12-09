@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: MPL-2.0
+name: Validate test-only MAR signing
+
+on:
+  push:
+    branches: [codex/mar-signing-fixture]
+    paths: ['.github/workflows/mar-signing-fixture.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Sign and independently verify three disposable test MARs
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import struct
+          import subprocess
+          from tempfile import TemporaryDirectory
+
+          source = '4b6dd4123730ad138edef9d8a24615c86158962c'
+          source_path = 'modules/libmar/tests/unit/data/signed_pib.mar'
+          fixture_sha = '8d3235ad30bd096d46e39e5c4502b53600fceffaa0638aca15b7ae1bf9c3c8a8'
+          fixture = base64.b64decode('TUFSMQAABIgAAAAAAAAEqQAAAAEAAAACAAACAEL+53zAefq4t3q6zPDapApey8FhR7tw1wRQB2sN0Zdu4RsmcOMUfqCm0DJML3a2OxsVmdLwTUiOJ7XviIul4w0HJ80IKiDRGZC+RFTLNa3tcwPDs7iLcbV1ngqADxoDILobz1VsTAlDImtcglqVSsAPQin7F/tPuY20i3jION6umaI/gFWpwmWZUIh9p7gTy2AfYYm/RpSuJI0tRKhZmLgPKA0Ilg5litVCwJhVMvRM4aOIpdtaxuBUCWMsC00Eq/D4kkylR/vC2QLzzRM4Rt1BjlbI/OcNk85i270omBSQjMfDUCx2wfnJrftcrXp2ikLfm9jwuR7PC3MzsU8ac4LQGT0G8do6gsQnhTmRs2Oxn8+KIuGHamPneJ/OeMMCG68V+2rImMITh6CeZ8SqKjdYLEcrIUqmAx/fk8FyT65NUvIubCATEKcnK/n/tTDxsUbKKKxt7ClHwvnV4t0KmRJwXPlC6iDq5lvSd001LMTaTpJtNzbz0GcnhdcKVOI381tR57u55bXag19W3ZggoWd6z/uySWMH71bZgbHiBRmR1TIar8773ZcS5/jHkw4gAGa4YvwTZELLV+wXanufGnc0QL/zvNAx/BKygar6odex18DJhseovhBsjbfA3xS0psRM8Z7JhZzmgcrc6bYeKZbRBKYqED0u/wknUcnYv9vcAAAAAQAAAGgAAAABQE1BUl9DSEFOTkVMX0lEQAAxMy4wYTEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAIAAwAEAAUABgAHAAgACQAKAAsADAANAA4ADwAQABEAEgATABQAFQAWABcAGAAZABoAGwAcAB0AHgAfACAAIQAiACMAJAAlACYAJwAoACkAKgArACwALQAuAC8AMAAxADIAMwA0ADUANgA3ADgAOQA6ADsAPAA9AD4APwBAAEEAQgBDAEQARQBGAEcASABJAEoASwBMAE0ATgBPAFAAUQBSAFMAVABVAFYAVwBYAFkAWgBbAFwAXQBeAF8AYABhAGIAYwBkAGUAZgBnAGgAaQBqAGsAbABtAG4AbwBwAHEAcgBzAHQAdQB2AHcAeAB5AHoAewB8AH0AfgB/AIAAgQCCAIMAhACFAIYAhwCIAIkAigCLAIwAjQCOAI8AkACRAJIAkwCUAJUAlgCXAJgAmQCaAJsAnACdAJ4AnwCgAKEAogCjAKQApQCmAKcAqACpAKoAqwCsAK0ArgCvALAAsQCyALMAtAC1ALYAtwC4ALkAugC7ALwAvQC+AL8AwADBAMIAwwDEAMUAxgDHAMgAyQDKAMsAzADNAM4AzwDQANEA0gDTANQA1QDWANcA2ADZANoA2wDcAN0A3gDfAOAA4QDiAOMA5ADlAOYA5wDoAOkA6gDrAOwA7QDuAO8A8ADxAPIA8wD0APUA9gD3APgA+QD6APsA/AD9AP4A/wAAAAAdAAACiAAAAgAAAAG2YmluYXJ5X2RhdGFfZmlsZQA=', validate=True)
+          assert hashlib.sha256(fixture).hexdigest() == fixture_sha
+
+          def sha256(raw):
+              return 'sha256:' + hashlib.sha256(raw).hexdigest()
+
+          def marshal_parts(raw):
+              if len(raw) < 28 or raw[:4] != b'MAR1':
+                  raise ValueError('invalid fixture MAR header')
+              count, algorithm, length = struct.unpack_from('>III', raw, 16)
+              if (count, algorithm, length) != (1, 2, 512):
+                  raise ValueError('fixture requires one RSA-4096/SHA-384 signature')
+              end = 28 + length
+              blocks, size, kind = struct.unpack_from('>III', raw, end)
+              if blocks != 1 or kind != 1 or not 9 <= size <= 104 or end + 4 + size > len(raw):
+                  raise ValueError('invalid fixture Product Information Block')
+              return end, end + 12, end + 4 + size
+
+          def openssl(*args, **kwargs):
+              return subprocess.run(['openssl', *args], **kwargs)
+
+          def verify(key, mar, expected, temporary):
+              signature_end, start, end = marshal_parts(mar)
+              actual, separator, _ = mar[start:end].partition(b'\0')
+              if not separator or actual != expected.encode('ascii'):
+                  return False
+              data = temporary / 'verification-bytes'
+              signature = temporary / 'verification-signature'
+              data.write_bytes(mar[:28] + mar[signature_end:])
+              signature.write_bytes(mar[28:signature_end])
+              return openssl('dgst', '-sha384', '-verify', key, '-signature', signature, data,
+                             capture_output=True, check=False).returncode == 0
+
+          temp = Path(os.environ['RUNNER_TEMP'])
+          output = temp / 'signing-fixture-receipt'
+          output.mkdir()
+          produced = {}
+          with TemporaryDirectory(prefix='disposable-mar-test-keys-', dir=temp) as scratch:
+              directory = Path(scratch)
+              for product in ('stable', 'daylight', 'starlight'):
+                  channel = f'test-floorp-{product}'
+                  private_key = directory / f'{product}.key'
+                  public_key = directory / f'{product}.pub'
+                  cert_path = output / f'{product}.der'
+                  openssl('req', '-x509', '-newkey', 'rsa:4096', '-noenc', '-days', '1',
+                          '-subj', f'/CN=Floorp {product} signing fixture/', '-keyout', private_key,
+                          '-outform', 'DER', '-out', cert_path, capture_output=True, check=True)
+                  with public_key.open('wb') as public:
+                      openssl('x509', '-inform', 'DER', '-in', cert_path, '-pubkey', '-noout', stdout=public, check=True)
+
+                  signed = bytearray(fixture)
+                  signature_end, start, end = marshal_parts(signed)
+                  info = channel.encode('ascii') + b'\0' + b'999.0\0'
+                  assert len(info) <= end - start
+                  signed[start:end] = info.ljust(end - start, b'\0')
+                  input_path = directory / 'signing-bytes'
+                  input_path.write_bytes(signed[:28] + signed[signature_end:])
+                  signature = openssl('dgst', '-sha384', '-sign', private_key, input_path,
+                                      capture_output=True, check=True).stdout
+                  assert len(signature) == signature_end - 28
+                  signed[28:signature_end] = signature
+                  final = bytes(signed)
+                  assert verify(public_key, final, channel, directory)
+                  assert not verify(public_key, final, 'test-floorp-foreign', directory)
+                  damaged = final[:-1] + bytes([final[-1] ^ 1])
+                  assert not verify(public_key, damaged, channel, directory)
+                  mar_path = output / f'{product}.mar'
+                  mar_path.write_bytes(final)
+                  produced[product] = (public_key, final, channel)
+
+              targets = {}
+              for product, (public_key, final, channel) in produced.items():
+                  for other, (other_key, _, _) in produced.items():
+                      if other != product:
+                          assert not verify(other_key, final, channel, directory)
+                  targets[product] = {
+                      'mar_name': f'{product}.mar', 'mar_size': len(final), 'mar_sha256': sha256(final),
+                      'test_channel': channel, 'certificate_sha256': sha256((output / f'{product}.der').read_bytes()),
+                  }
+
+          receipt = {
+              'schema': 'floorp-mar-signing-fixture-v1', 'publication_authorized': False,
+              'source_fixture': {'commit': source, 'path': source_path, 'sha256': 'sha256:' + fixture_sha},
+              'executor': {'repository': os.environ['GITHUB_REPOSITORY'],
+                           'workflow_path': '.github/workflows/mar-signing-fixture.yml',
+                           'workflow_sha': os.environ['GITHUB_WORKFLOW_SHA'],
+                           'run_id': int(os.environ['GITHUB_RUN_ID']),
+                           'run_attempt': int(os.environ['GITHUB_RUN_ATTEMPT'])},
+              'products': targets,
+          }
+          (output / 'fixture-receipt.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
+          for product, target in targets.items():
+              print(product, target['mar_sha256'], 'matches its test certificate; other keys, channels and altered bytes refused')
+          PY
+      - name: Upload only public test outputs and receipt
+        id: fixture-artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: floorp-test-mar-signing-receipt
+          path: |
+            ${{ runner.temp }}/signing-fixture-receipt/*.der
+            ${{ runner.temp }}/signing-fixture-receipt/*.mar
+            ${{ runner.temp }}/signing-fixture-receipt/fixture-receipt.json
+          if-no-files-found: error
+          retention-days: 14
