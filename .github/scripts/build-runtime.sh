@@ -144,8 +144,8 @@ PY
 
 if [[ "$phase" == package ]]; then
   # Standard xcode-27 has limited memory. Keep the native compile conservative.
-  run build ./mach build --jobs=2
-  run package ./mach package
+  run build env MOZ_NOSPAM=1 ./mach build --jobs=2
+  run package env MOZ_NOSPAM=1 ./mach package
   dist="$objdir/dist"
   dmgs=("$dist"/floorp*.mac.dmg)
   ini=("$dist"/bin/application.ini)
