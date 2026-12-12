@@ -1,0 +1,47 @@
+name: Private macOS verifier runner probe
+
+"on":
+  push:
+    branches: [codex/macos-channel-verifier-probe]
+
+permissions: {}
+
+jobs:
+  probe:
+    name: Probe native macOS ${{ matrix.arch }}
+    if: >-
+      github.repository == 'Floorp-Projects/Floorp-Signing-Validation' &&
+      github.event.repository.private &&
+      github.event.created && !github.event.deleted && github.run_attempt <= 3
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - arch: x86_64
+            runner: macos-15-intel
+          - arch: arm64
+            runner: macos-15
+    steps:
+      - name: Confirm native architecture and macOS verifier tools
+        shell: bash
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          actual_arch=$(uname -m)
+          if [[ $RUNNER_ENVIRONMENT != github-hosted || $(uname -s) != Darwin || $actual_arch != "$EXPECTED_ARCH" ]]; then
+            echo "::error::Expected native macOS $EXPECTED_ARCH, got $(uname -s) $actual_arch" >&2
+            exit 1
+          fi
+          if [[ $(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0) != 0 ]]; then
+            echo '::error::Rosetta translation cannot verify native Intel execution' >&2
+            exit 1
+          fi
+          if ! lipo=$(xcrun --find lipo) || ! disk_image_tool=$(command -v hdiutil); then
+            echo '::error::The macOS verifier requires lipo and hdiutil' >&2
+            exit 1
+          fi
+          printf 'Native macOS %s\nlipo: %s\nhdiutil: %s\n' "$actual_arch" "$lipo" "$disk_image_tool"
