@@ -1,0 +1,49 @@
+name: Private macOS channel runner probe
+
+"on":
+  push:
+    branches: [codex/macos-channel-runner-probe]
+
+permissions: {}
+
+jobs:
+  probe:
+    if: >-
+      github.repository == 'Floorp-Projects/Floorp-Signing-Validation' &&
+      github.event.repository.private &&
+      github.event.created && !github.event.deleted && github.run_attempt == 1
+    runs-on: xcode-27
+    timeout-minutes: 5
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - name: Inspect the installed SDK and available storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ $(uname -s) != Darwin || $(uname -m) != arm64 ]]; then
+            echo '::error::Expected an Apple Silicon macOS runner' >&2
+            exit 1
+          fi
+          if ! xcodebuild -version || ! sdk=$(xcrun --sdk macosx --show-sdk-version); then
+            echo '::error::Could not use the installed Xcode 27.2 SDK' >&2
+            exit 1
+          fi
+          printf 'macOS SDK: %s\n' "$sdk"
+          if [[ ! "$sdk" =~ ^([0-9]+)\.([0-9]+)(\.[0-9]+)?$ ]] ||
+             (( BASH_REMATCH[1] < 27 ||
+                (BASH_REMATCH[1] == 27 && BASH_REMATCH[2] < 2) )); then
+            echo "::error::Expected installed macOS SDK 27.2 or later, found '$sdk'" >&2
+            exit 1
+          fi
+          if ! available_kib=$(df -Pk "$RUNNER_TEMP" | awk 'END {print $4}') ||
+             [[ ! "$available_kib" =~ ^[0-9]+$ ]]; then
+            echo '::error::Could not measure available workspace storage' >&2
+            exit 1
+          fi
+          printf 'Available workspace storage: %s KiB\n' "$available_kib"
+          if (( available_kib < 30 * 1024 * 1024 )); then
+            echo 'Capacity assessment: below 30 GiB preflight threshold'
+          else
+            echo 'Capacity assessment: meets 30 GiB preflight threshold'
+          fi
