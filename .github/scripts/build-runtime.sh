@@ -20,22 +20,27 @@ phase=${5:-package}
 [[ "$build_id" =~ ^[0-9]{14}$ ]] || fail 'BuildID must be 14 decimal digits'
 [[ "$phase" == configure || "$phase" == package ]] || fail 'Phase must be configure or package'
 
-readonly private_repo=Floorp-Projects/Floorp-Signing-Validation
+readonly validation_repo=Floorp-Projects/Floorp-Signing-Validation
 readonly runtime_commit=2c57a5fe5340457edcd6627b41a1ba371ff0cd62
 readonly runtime_tree=f45a28f57b126e8965c087d550e954aa6aa312cb
 readonly xcode_build=27B52
 readonly sdk_version=27.2
-[[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_REPOSITORY:-}" == "$private_repo" ]] ||
-  fail "Run this build in $private_repo only"
-python3 - "${GITHUB_EVENT_PATH:?Missing GitHub event payload}" "$private_repo" <<'PY'
+[[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_REPOSITORY:-}" == "$validation_repo" ]] ||
+  fail "Run this build in $validation_repo only"
+python3 - "${GITHUB_EVENT_PATH:?Missing GitHub event payload}" "$validation_repo" <<'PY'
 import json
 import sys
 from pathlib import Path
 
 with Path(sys.argv[1]).open(encoding="utf-8") as stream:
     repository = json.load(stream).get("repository", {})
-if repository.get("full_name") != sys.argv[2] or repository.get("private") is not True:
-    sys.exit("::error::Workflow payload does not identify the expected private repository")
+if (
+    repository.get("full_name") != sys.argv[2]
+    or repository.get("id") != 1490041982
+    or repository.get("visibility") != "public"
+    or repository.get("private") is not False
+):
+    sys.exit("::error::Workflow payload does not identify the expected public repository")
 PY
 [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]] ||
   fail 'Expected a GitHub-hosted Apple Silicon macOS runner'

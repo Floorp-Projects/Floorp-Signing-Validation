@@ -1,4 +1,4 @@
-name: Private Starlight macOS validation
+name: Starlight macOS validation
 
 "on":
   push:
@@ -10,11 +10,16 @@ name: Private Starlight macOS validation
 
 permissions: {}
 
+concurrency:
+  group: starlight-macos-validation
+  cancel-in-progress: false
+
 jobs:
   context:
     if: >-
       github.repository == 'Floorp-Projects/Floorp-Signing-Validation' &&
-      github.event.repository.private &&
+      github.repository_id == '1490041982' &&
+      github.event.repository.visibility == 'public' &&
       github.event.created && !github.event.deleted && github.run_attempt <= 3
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -51,7 +56,7 @@ jobs:
           printf 'phase=%s\nbuild_id=%s\n' "$phase" "$build_id" >> "$GITHUB_OUTPUT"
 
   produce:
-    name: Prepare private macOS ${{ matrix.arch }} Runtime
+    name: Prepare macOS ${{ matrix.arch }} Runtime
     needs: context
     runs-on: xcode-27
     timeout-minutes: 300
@@ -86,7 +91,7 @@ jobs:
           set -euo pipefail
           bash .github/scripts/build-runtime.sh \
             "$GITHUB_WORKSPACE/runtime" "$ARCH" "$BUILD_ID" "$RUNNER_TEMP/producer" "$PHASE"
-      - name: Keep private configure receipts
+      - name: Keep configure receipts
         if: needs.context.outputs.phase == 'configure'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -95,9 +100,9 @@ jobs:
             ${{ runner.temp }}/producer/build-receipt-${{ matrix.arch }}.json
             ${{ runner.temp }}/producer/runtime-source-${{ matrix.arch }}.json
             ${{ runner.temp }}/producer/effective-config-${{ matrix.arch }}.json
-          retention-days: 3
+          retention-days: 1
           if-no-files-found: error
-      - name: Keep the private producer image and provenance
+      - name: Keep the producer image and provenance
         if: needs.context.outputs.phase == 'package'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -107,7 +112,7 @@ jobs:
             ${{ runner.temp }}/producer/floorp-mac-${{ matrix.arch }}-application.ini
             ${{ runner.temp }}/producer/build-receipt-${{ matrix.arch }}.json
             ${{ runner.temp }}/producer/runtime-source-${{ matrix.arch }}.json
-          retention-days: 3
+          retention-days: 1
           if-no-files-found: error
 
   assemble:
@@ -164,7 +169,7 @@ jobs:
         run: |
           bash .github/scripts/assemble-runtime.sh "$GITHUB_WORKSPACE/runtime" "$BUILD_ID" \
             "$RUNNER_TEMP/x86" "$RUNNER_TEMP/arm" "$RUNNER_TEMP/universal"
-      - name: Keep the private universal image and provenance
+      - name: Keep the universal image and provenance
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: mac-universal-${{ github.run_id }}-${{ github.run_attempt }}
@@ -172,11 +177,11 @@ jobs:
             ${{ runner.temp }}/universal/floorp-macOS-universal-moz-artifact.dmg
             ${{ runner.temp }}/universal/runtime-packaging-provenance.json
             ${{ runner.temp }}/universal/runtime-assembly-provenance.json
-          retention-days: 3
+          retention-days: 1
           if-no-files-found: error
 
   verify:
-    name: Observe private Starlight on macOS ${{ matrix.arch }}
+    name: Observe Starlight on macOS ${{ matrix.arch }}
     needs: [context, assemble]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
@@ -237,10 +242,10 @@ jobs:
             --arch "$ARCH" --flavor starlight --expected-build-id "$BUILD_ID" \
             --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST" \
             --output "$RUNNER_TEMP/runtime-product-observation.json"
-      - name: Keep the private native observation
+      - name: Keep the native observation
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: mac-observation-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/runtime-product-observation.json
-          retention-days: 3
+          retention-days: 1
           if-no-files-found: error

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify an exact artifact from this private Actions run before unpacking."""
+"""Verify an exact artifact from this validation run before unpacking."""
 
 import argparse
 import hashlib
@@ -90,7 +90,7 @@ def main():
             r"[0-9a-f]{40}", head
         ):
             raise ValueError(
-                "expected the private validation repository and exact workflow head"
+                "expected the validation repository and exact workflow head"
             )
         listing = json.loads(
             subprocess.check_output(
