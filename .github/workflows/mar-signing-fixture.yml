@@ -11,6 +11,11 @@ permissions:
 
 jobs:
   fixture:
+    if: >-
+      github.repository == 'Floorp-Projects/Floorp-Signing-Validation' &&
+      github.repository_id == '1490041982' &&
+      github.event.repository.visibility == 'public' &&
+      github.run_attempt <= 3
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -141,4 +146,4 @@ jobs:
             ${{ runner.temp }}/signing-fixture-receipt/*.mar
             ${{ runner.temp }}/signing-fixture-receipt/fixture-receipt.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
