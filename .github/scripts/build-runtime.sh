@@ -21,8 +21,8 @@ phase=${5:-package}
 [[ "$phase" == configure || "$phase" == package ]] || fail 'Phase must be configure or package'
 
 readonly validation_repo=Floorp-Projects/Floorp-Signing-Validation
-readonly runtime_commit=0fe6124b76b0274bcae55583ef966c9e3c4ecc91
-readonly runtime_tree=1bf53c7f0f45e1880a522da470d15f05769d2650
+readonly runtime_commit=45f5d6fbe688bef14684375c58167316203cf4df
+readonly runtime_tree=2ad384632ebc11581486db44c2511c874035654f
 readonly xcode_build=27B52
 readonly sdk_version=27.2
 [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_REPOSITORY:-}" == "$validation_repo" ]] ||

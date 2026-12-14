@@ -7,8 +7,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github/scripts"
-RUNTIME = "0fe6124b76b0274bcae55583ef966c9e3c4ecc91"
-TREE = "1bf53c7f0f45e1880a522da470d15f05769d2650"
+RUNTIME = "45f5d6fbe688bef14684375c58167316203cf4df"
+TREE = "2ad384632ebc11581486db44c2511c874035654f"
 sys.path.insert(0, str(SCRIPTS))
 
 
@@ -16,6 +16,7 @@ class DaylightController(unittest.TestCase):
     def test_exact_source_and_read_only_triggers(self):
         for os in ("macos", "windows", "linux"):
             with self.subTest(platform=os):
+                attempt = "02" if os == "macos" else "01"
                 suffix = "macos" if os == "macos" else f"{os}-daylight"
                 source = (
                     ROOT / f".github/workflows/{suffix}-channel-native.yml"
@@ -25,7 +26,7 @@ class DaylightController(unittest.TestCase):
                     spec["on"],
                     {
                         "push": {
-                            "branches": [f"codex/{os}-channel-unsigned-daylight-01"],
+                            "branches": [f"codex/{os}-channel-unsigned-daylight-{attempt}"],
                         }
                     },
                 )
@@ -78,11 +79,17 @@ class DaylightController(unittest.TestCase):
     def test_macos_uses_one_receipt_bound_universal_and_two_native_probes(self):
         source = (ROOT / ".github/workflows/macos-channel-native.yml").read_text()
         jobs = yaml.safe_load(source)["jobs"]
-        self.assertEqual(
-            jobs["produce"]["strategy"]["matrix"]["arch"], ["x86_64", "aarch64"]
-        )
-        self.assertEqual(jobs["produce"]["strategy"]["max-parallel"], 1)
-        self.assertEqual(jobs["assemble"]["needs"], ["context", "produce"])
+        self.assertEqual(jobs["intel"]["needs"], "context")
+        self.assertEqual(jobs["arm"]["needs"], ["context", "intel"])
+        self.assertEqual(jobs["intel"]["env"]["ARCH"], "x86_64")
+        self.assertEqual(jobs["arm"]["env"]["ARCH"], "aarch64")
+        self.assertEqual(jobs["intel"]["steps"], jobs["arm"]["steps"])
+        for job in ("intel", "arm"):
+            self.assertEqual(jobs[job]["runs-on"], "xcode-27")
+            self.assertNotIn("if", jobs[job])
+            self.assertNotIn("continue-on-error", jobs[job])
+            self.assertIn("${{ env.ARCH }}", jobs[job]["steps"][-1]["with"]["name"])
+        self.assertEqual(jobs["assemble"]["needs"], ["context", "intel", "arm"])
         self.assertEqual(jobs["verify"]["needs"], ["context", "assemble"])
         self.assertEqual(
             {

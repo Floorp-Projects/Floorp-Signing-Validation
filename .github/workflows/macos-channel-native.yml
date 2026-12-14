@@ -2,7 +2,7 @@ name: Daylight macOS validation
 
 "on":
   push:
-    branches: [codex/macos-channel-unsigned-daylight-01]
+    branches: [codex/macos-channel-unsigned-daylight-02]
 
 permissions: {}
 
@@ -32,7 +32,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF" == refs/heads/codex/macos-channel-unsigned-daylight-01 ]] || exit 1
+          [[ "$GITHUB_REF" == refs/heads/codex/macos-channel-unsigned-daylight-02 ]] || exit 1
           phase=package
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
           if ! build_id=$(jq -er --arg head "$GITHUB_SHA" --arg id "$GITHUB_RUN_ID" \
@@ -46,31 +46,26 @@ jobs:
           fi
           printf 'phase=%s\nbuild_id=%s\n' "$phase" "$build_id" >> "$GITHUB_OUTPUT"
 
-  produce:
-    name: Prepare macOS ${{ matrix.arch }} Runtime
+  intel:
+    name: Prepare macOS x86_64 Runtime
     needs: context
     runs-on: xcode-27
     timeout-minutes: 300
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        arch: [x86_64, aarch64]
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      ARCH: ${{ matrix.arch }}
+      ARCH: x86_64
       BUILD_ID: ${{ needs.context.outputs.build_id }}
       PHASE: ${{ needs.context.outputs.phase }}
-    steps:
+    steps: &mac_producer_steps
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: Floorp-Projects/Floorp-Runtime
-          ref: 0fe6124b76b0274bcae55583ef966c9e3c4ecc91
+          ref: 45f5d6fbe688bef14684375c58167316203cf4df
           path: runtime
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -86,19 +81,33 @@ jobs:
         if: needs.context.outputs.phase == 'package'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: mac-producer-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: mac-producer-${{ env.ARCH }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/producer/floorp-mac-${{ matrix.arch }}.dmg
-            ${{ runner.temp }}/producer/floorp-mac-${{ matrix.arch }}-application.ini
-            ${{ runner.temp }}/producer/build-receipt-${{ matrix.arch }}.json
-            ${{ runner.temp }}/producer/runtime-source-${{ matrix.arch }}.json
+            ${{ runner.temp }}/producer/floorp-mac-${{ env.ARCH }}.dmg
+            ${{ runner.temp }}/producer/floorp-mac-${{ env.ARCH }}-application.ini
+            ${{ runner.temp }}/producer/build-receipt-${{ env.ARCH }}.json
+            ${{ runner.temp }}/producer/runtime-source-${{ env.ARCH }}.json
           retention-days: 1
           if-no-files-found: error
           overwrite: false
 
+  arm:
+    name: Prepare macOS aarch64 Runtime
+    needs: [context, intel]
+    runs-on: xcode-27
+    timeout-minutes: 300
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      ARCH: aarch64
+      BUILD_ID: ${{ needs.context.outputs.build_id }}
+      PHASE: ${{ needs.context.outputs.phase }}
+    steps: *mac_producer_steps
+
   assemble:
     if: needs.context.outputs.phase == 'package'
-    needs: [context, produce]
+    needs: [context, intel, arm]
     runs-on: xcode-27
     timeout-minutes: 45
     permissions:
@@ -114,7 +123,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: Floorp-Projects/Floorp-Runtime
-          ref: 0fe6124b76b0274bcae55583ef966c9e3c4ecc91
+          ref: 45f5d6fbe688bef14684375c58167316203cf4df
           path: runtime
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -186,7 +195,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: Floorp-Projects/Floorp-Runtime
-          ref: 0fe6124b76b0274bcae55583ef966c9e3c4ecc91
+          ref: 45f5d6fbe688bef14684375c58167316203cf4df
           path: runtime
           sparse-checkout: .github/workflows/scripts
           persist-credentials: false
@@ -215,7 +224,7 @@ jobs:
             echo '::error::Expected a native process without Rosetta translation' >&2
             exit 1
           fi
-          if [[ $(git -C runtime rev-parse 'HEAD^{tree}') != 1bf53c7f0f45e1880a522da470d15f05769d2650 ]]; then
+          if [[ $(git -C runtime rev-parse 'HEAD^{tree}') != 2ad384632ebc11581486db44c2511c874035654f ]]; then
             echo '::error::Runtime verifier source tree differs from the approved candidate' >&2
             exit 1
           fi
