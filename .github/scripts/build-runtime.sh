@@ -118,6 +118,9 @@ git show "$runtime_commit:.github/workflows/scripts/setup-floorp.sh" > "$scratch
 run prepare-setup python3 "$adapter/prepare-setup.py" "$scratch/setup-original.sh" "$scratch/setup-macos.sh"
 run rust bash .github/workflows/scripts/setup-rust.sh mac "$arch" ''
 run setup bash "$scratch/setup-macos.sh" mac "$arch" false false '' '' "$build_id"
+# This unsigned identity rehearsal does not measure release performance.
+# Keep the full native build within the hosted job limit on both targets.
+printf '%s\n' 'ac_add_options --disable-optimize' >> "$MOZCONFIG"
 run configure ./mach configure
 run configure-report ./mach environment --format=json --verbose --output "$scratch/effective-config.json"
 
@@ -138,7 +141,7 @@ if Path(substs["MACOS_SDK_DIR"]).resolve() != Path(sdk):
     sys.exit("::error::Effective configure SDK differs from the installed SDK pin")
 if Path(config["topobjdir"]).resolve() != Path(objdir):
     sys.exit("::error::Effective configure object directory differs from the requested arch")
-for name in ("MOZ_ARTIFACT_BUILDS", "MOZ_DEBUG", "MOZ_PROFILE_GENERATE", "MOZ_PROFILE_USE"):
+for name in ("MOZ_OPTIMIZE", "MOZ_ARTIFACT_BUILDS", "MOZ_DEBUG", "MOZ_PROFILE_GENERATE", "MOZ_PROFILE_USE"):
     if substs.get(name) not in (None, False, 0, "", "0"):
         sys.exit(f"::error::Unexpected effective build option {name}={substs[name]!r}")
 fields = (*expected, "MACOS_SDK_DIR", "CC", "CXX", "RUSTC", "CARGO")
