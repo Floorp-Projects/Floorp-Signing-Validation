@@ -1,0 +1,262 @@
+name: Unsigned Starlight Windows validation
+
+"on":
+  push:
+    branches: [codex/windows-channel-unsigned-starlight-01]
+
+permissions: {}
+concurrency:
+  group: floorp-channel-validation
+  cancel-in-progress: false
+
+env:
+  RUNTIME_SHA: 'f5ad7136dbd1690626d3b0f8f97abb1f5f6c9eed'
+  RUNTIME_TREE: '1dd4626aa1d86431ecdfe53c9a0ecce511f6f69e'
+
+jobs:
+  context:
+    if: >-
+      github.repository == 'Floorp-Projects/Floorp-Signing-Validation' &&
+      github.repository_id == '1490041982' &&
+      github.event.repository.visibility == 'public' &&
+      github.event.created &&
+      !github.event.deleted && github.run_attempt <= 3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      build_id: ${{ steps.identity.outputs.build_id }}
+    steps:
+      - id: identity
+        name: Fix the BuildID for the approved Runtime and run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RUNTIME_SHA" =~ ^[0-9a-f]{40}$ || ! "$RUNTIME_TREE" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::Pin the reviewed Runtime commit and tree before starting Windows validation' >&2
+            exit 1
+          fi
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
+          if ! build_id=$(jq -er --arg head "$GITHUB_SHA" --arg ref "${GITHUB_REF#refs/heads/}" \
+            --arg id "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" '
+              select(.head_sha == $head and .head_branch == $ref and .event == "push" and
+                     (.id | tostring) == $id and (.run_attempt | tostring) == $attempt)
+              | .created_at | fromdateiso8601 | strftime("%Y%m%d%H%M%S")
+            ' <<< "$run") || [[ ! "$build_id" =~ ^[0-9]{14}$ ]]; then
+            echo '::error::Cannot resolve a build ID for the exact workflow head, run and attempt' >&2
+            exit 1
+          fi
+          printf 'build_id=%s\n' "$build_id" >> "$GITHUB_OUTPUT"
+
+  produce:
+    name: Build and package test-only Starlight for Windows x64
+    needs: context
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 'latest'
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Floorp-Projects/Floorp-Runtime
+          ref: ${{ env.RUNTIME_SHA }}
+          path: runtime
+          submodules: true
+          persist-credentials: false
+      - id: package
+        name: Run the reviewed Runtime cross-build scripts
+        shell: bash
+        env:
+          BUILD_ID: ${{ needs.context.outputs.build_id }}
+          EXECUTION_HOST: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          if [[ "$EXECUTION_HOST" != github-hosted ]]; then
+            echo '::error::Runtime disk and swap setup requires a disposable GitHub-hosted runner' >&2
+            exit 1
+          fi
+          cd "$GITHUB_WORKSPACE/runtime"
+          if [[ $(git rev-parse HEAD) != "$RUNTIME_SHA" || $(git rev-parse 'HEAD^{tree}') != "$RUNTIME_TREE" ]]; then
+            echo '::error::Windows producer checkout differs from the approved Runtime commit/tree' >&2
+            exit 1
+          fi
+          export GITHUB_WORKSPACE="$PWD" MOZ_BUILD_DATE="$BUILD_ID"
+          export FLOORP_RUNTIME_VALIDATION_FLAVOR=starlight
+          export FLOORP_RUNTIME_STAGING_MAR_CERT="$RUNNER_TEMP/test-public.der"
+          export FLOORP_RUNTIME_STAGING_MAR_CERT_SHA256=029c7e39118a4d9b128b4b115b91d0e392058bb3de024428b9905a639f45e804
+          observed=$(python3 ../.github/scripts/staging_mar.py certificate --channel starlight --output "$FLOORP_RUNTIME_STAGING_MAR_CERT")
+          test "$observed" = "$FLOORP_RUNTIME_STAGING_MAR_CERT_SHA256"
+          for patch in .github/patches/upstream/*.patch; do
+            [ -e "$patch" ] || continue
+            git apply --verbose --ignore-space-change --ignore-whitespace "$patch"
+          done
+          scripts=.github/workflows/scripts
+          bash "$scripts/setup-rust.sh" windows x86_64 ''
+          bash "$scripts/allocate-swap.sh" x86_64
+          bash "$scripts/setup-floorp.sh" windows x86_64 false false '' '' "$BUILD_ID"
+          bash "$scripts/build-and-package.sh" windows x86_64 "$BUILD_ID" ''
+          bundle="$HOME/output/floorp-windows-x86_64-moz-artifact-bundle"
+          python3 "$scripts/record_runtime_source.py" --output "$bundle/runtime-source-provenance.json"
+          for member in floorp-windows-x86_64-moz-artifact.zip floorp-windows-x86_64-validation-installer.exe \
+            floorp-application.ini runtime-source-provenance.json; do
+            if [[ ! -f "$bundle/$member" || -L "$bundle/$member" || ! -s "$bundle/$member" ]]; then
+              echo "::error::Windows producer is missing the required regular file $member" >&2
+              exit 1
+            fi
+          done
+          printf 'bundle=%s\n' "$bundle" >> "$GITHUB_OUTPUT"
+      - id: upload
+        name: Keep the test Windows Runtime archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ steps.package.outputs.bundle }}/floorp-windows-x86_64-moz-artifact.zip
+            ${{ steps.package.outputs.bundle }}/floorp-windows-x86_64-validation-installer.exe
+            ${{ steps.package.outputs.bundle }}/floorp-application.ini
+            ${{ steps.package.outputs.bundle }}/runtime-source-provenance.json
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: false
+
+  verify:
+    name: Observe the test-only Starlight Runtime on Windows x64
+    needs: [context, produce]
+    runs-on: windows-2025
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Floorp-Projects/Floorp-Runtime
+          ref: ${{ env.RUNTIME_SHA }}
+          path: runtime
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/workflows/scripts/
+            /.github/runtime-upstream.json
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - id: prereq
+        name: Check the exact verifier checkout and native dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runtime = Join-Path $env:GITHUB_WORKSPACE 'runtime'
+          $head = & git -C $runtime rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:RUNTIME_SHA) {
+            throw 'Windows verifier checkout differs from the approved Runtime commit'
+          }
+          $tree = & git -C $runtime rev-parse 'HEAD^{tree}'
+          if ($LASTEXITCODE -ne 0 -or $tree -cne $env:RUNTIME_TREE) {
+            throw 'Windows verifier checkout differs from the approved Runtime tree'
+          }
+          & python -c 'import platform, sys; sys.exit(platform.machine() != "AMD64")'
+          if ($LASTEXITCODE -ne 0 -or $env:PROCESSOR_ARCHITECTURE -cne 'AMD64') {
+            throw 'Windows verifier requires Windows x64 and x64 Python'
+          }
+          Get-Command gh -ErrorAction Stop | Out-Null
+          $sevenZip = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+          if (!(Test-Path -LiteralPath $sevenZip -PathType Leaf)) {
+            throw "Missing 7-Zip verifier dependency at $sevenZip"
+          }
+          $system32 = Join-Path $env:WINDIR 'System32'
+          foreach ($dll in @('MSVCP140.dll', 'VCRUNTIME140.dll', 'VCRUNTIME140_1.dll')) {
+            if (!(Test-Path -LiteralPath (Join-Path $system32 $dll) -PathType Leaf)) {
+              throw "Missing x64 Visual C++ runtime dependency $dll in $system32"
+            }
+          }
+          if (!(Test-Path -LiteralPath $env:RUNNER_TEMP -PathType Container)) {
+            throw 'Windows verifier requires the runner temporary directory'
+          }
+      - id: archive
+        name: Download and verify the original Actions ZIP
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_NAME: windows-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'win.zip'
+          & python .github/scripts/download-run-artifact.py --archive $env:ARTIFACT_NAME $archive
+          if ($LASTEXITCODE -ne 0) { throw 'Test Windows artifact download or digest verification failed' }
+      - id: native
+        name: Verify source, native Runtime identity and installer inventory
+        shell: pwsh
+        env:
+          BUILD_ID: ${{ needs.context.outputs.build_id }}
+          ARTIFACT_ID: ${{ steps.archive.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ steps.archive.outputs.artifact_digest }}
+          PRODUCER_ARTIFACT_ID: ${{ needs.produce.outputs.artifact_id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ needs.produce.outputs.artifact_digest }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:ARTIFACT_ID -cnotmatch '^[1-9][0-9]*$' -or $env:ARTIFACT_ID -cne $env:PRODUCER_ARTIFACT_ID) {
+            throw 'Downloaded Windows artifact ID differs from the producer output'
+          }
+          $digest = $env:PRODUCER_ARTIFACT_DIGEST -creplace '^sha256:', ''
+          if ($digest -cnotmatch '^[0-9a-f]{64}$' -or $env:ARTIFACT_DIGEST -cne "sha256:$digest") {
+            throw 'Downloaded Windows ZIP digest differs from the producer output'
+          }
+          $archive = Join-Path $env:RUNNER_TEMP 'win.zip'
+          $sevenZip = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+          & python .github/scripts/verify-runtime-source-provenance.py --archive $archive `
+            --pin runtime/.github/runtime-upstream.json --runtime-sha $env:RUNTIME_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Windows artifact source provenance verification failed' }
+          & python runtime/.github/workflows/scripts/verify_windows_runtime_product.py `
+            --archive $archive --flavor starlight --expected-build-id $env:BUILD_ID `
+            --artifact-id $env:ARTIFACT_ID --artifact-digest $env:ARTIFACT_DIGEST `
+            --seven-zip $sevenZip --scratch $env:RUNNER_TEMP `
+            --output (Join-Path $env:RUNNER_TEMP 'runtime-product-observation.json') `
+            --installer-report (Join-Path $env:RUNNER_TEMP 'runtime-installer-inventory.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Native Windows Runtime identity verification failed' }
+      - name: Keep the test native receipts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-observation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/runtime-product-observation.json
+            ${{ runner.temp }}/runtime-installer-inventory.json
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: false
+      - name: Apply the matching test MAR and reject both other products
+        shell: pwsh
+        env:
+          ARTIFACT_DIGEST: ${{ steps.archive.outputs.artifact_digest }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & python .github/scripts/staging_mar.py verify --platform windows --channel starlight --archive (Join-Path $env:RUNNER_TEMP 'win.zip') --digest $env:ARTIFACT_DIGEST --output (Join-Path $env:RUNNER_TEMP 'mar-observation.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Windows staging MAR rehearsal failed' }
+      - name: Keep test update results
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-mar-observation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mar-observation.json
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: false
