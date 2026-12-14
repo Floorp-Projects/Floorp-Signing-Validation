@@ -1,0 +1,266 @@
+name: Unsigned Daylight Linux validation
+
+"on":
+  push:
+    branches: [codex/linux-channel-unsigned-daylight-01]
+
+permissions: {}
+concurrency:
+  group: floorp-channel-validation
+  cancel-in-progress: false
+
+env:
+  RUNTIME_SHA: '0fe6124b76b0274bcae55583ef966c9e3c4ecc91'
+  RUNTIME_TREE: '1bf53c7f0f45e1880a522da470d15f05769d2650'
+
+jobs:
+  context:
+    if: >-
+      github.repository == 'Floorp-Projects/Floorp-Signing-Validation' &&
+      github.repository_id == '1490041982' &&
+      github.event.repository.visibility == 'public' &&
+      github.event.created &&
+      !github.event.deleted && github.run_attempt <= 3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      build_id: ${{ steps.identity.outputs.build_id }}
+    steps:
+      - id: identity
+        name: Fix the BuildID for the approved Runtime and run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RUNTIME_SHA" =~ ^[0-9a-f]{40}$ || ! "$RUNTIME_TREE" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::Pin the reviewed Runtime commit and tree before starting Linux validation' >&2
+            exit 1
+          fi
+          case "$GITHUB_REF" in
+            refs/heads/codex/linux-channel-unsigned-daylight-01) ;;
+            *) echo '::error::Unexpected Linux validation ref' >&2; exit 1 ;;
+          esac
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
+          if ! build_id=$(jq -er --arg head "$GITHUB_SHA" --arg ref "${GITHUB_REF#refs/heads/}" \
+            --arg id "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" '
+              select(.head_sha == $head and .head_branch == $ref and .event == "push" and
+                     (.id | tostring) == $id and (.run_attempt | tostring) == $attempt)
+              | .created_at | fromdateiso8601 | strftime("%Y%m%d%H%M%S")
+            ' <<< "$run") || [[ ! "$build_id" =~ ^[0-9]{14}$ ]]; then
+            echo '::error::Cannot resolve a build ID for the exact workflow head, run and attempt' >&2
+            exit 1
+          fi
+          printf 'build_id=%s\n' "$build_id" >> "$GITHUB_OUTPUT"
+
+  produce:
+    name: Build and package test-only Daylight for Linux x86_64
+    needs: context
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+      - id: host
+        name: Require a disposable GitHub-hosted Linux x86_64 runner
+        shell: bash
+        env:
+          EXECUTION_HOST: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          if [[ "$EXECUTION_HOST" != github-hosted || $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
+            echo '::error::Runtime disk and swap setup requires a disposable GitHub-hosted Linux x86_64 runner' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 'latest'
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Floorp-Projects/Floorp-Runtime
+          ref: ${{ env.RUNTIME_SHA }}
+          path: runtime
+          submodules: true
+          persist-credentials: false
+      - id: package
+        name: Run the reviewed Linux Runtime build scripts
+        shell: bash
+        env:
+          BUILD_ID: ${{ needs.context.outputs.build_id }}
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/runtime"
+          if [[ $(git rev-parse HEAD) != "$RUNTIME_SHA" || $(git rev-parse 'HEAD^{tree}') != "$RUNTIME_TREE" ]]; then
+            echo '::error::Linux producer checkout differs from the approved Runtime commit/tree' >&2
+            exit 1
+          fi
+          export GITHUB_WORKSPACE="$PWD" MOZ_BUILD_DATE="$BUILD_ID"
+          export FLOORP_RUNTIME_VALIDATION_FLAVOR=daylight
+          export FLOORP_RUNTIME_STAGING_MAR_CERT="$RUNNER_TEMP/test-public.der"
+          export FLOORP_RUNTIME_STAGING_MAR_CERT_SHA256=d6944001824b0b50d55b50c134bd433f90eb0a69731f026e9cb61ba45641cb00
+          observed=$(python3 ../.github/scripts/staging_mar.py certificate --channel daylight --output "$FLOORP_RUNTIME_STAGING_MAR_CERT")
+          test "$observed" = "$FLOORP_RUNTIME_STAGING_MAR_CERT_SHA256"
+          for patch in .github/patches/upstream/*.patch; do
+            [ -e "$patch" ] || continue
+            git apply --verbose --ignore-space-change --ignore-whitespace "$patch"
+          done
+          scripts=.github/workflows/scripts
+          bash "$scripts/setup-rust.sh" linux x86_64 ''
+          bash "$scripts/allocate-swap.sh" x86_64
+          bash "$scripts/setup-floorp.sh" linux x86_64 false false '' '' "$BUILD_ID"
+          bash "$scripts/build-and-package.sh" linux x86_64 "$BUILD_ID" ''
+          bundle="$HOME/output/floorp-linux-x86_64-moz-artifact-bundle"
+          python3 "$scripts/record_runtime_source.py" --output "$bundle/runtime-source-provenance.json"
+          for member in floorp-linux-x86_64-moz-artifact.tar.xz floorp-application.ini runtime-source-provenance.json; do
+            if [[ ! -f "$bundle/$member" || -L "$bundle/$member" || ! -s "$bundle/$member" ]]; then
+              echo "::error::Linux producer is missing the required regular file $member" >&2
+              exit 1
+            fi
+          done
+          printf 'bundle=%s\n' "$bundle" >> "$GITHUB_OUTPUT"
+      - id: upload
+        name: Keep the test Linux Runtime archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: linux-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ steps.package.outputs.bundle }}/floorp-linux-x86_64-moz-artifact.tar.xz
+            ${{ steps.package.outputs.bundle }}/floorp-application.ini
+            ${{ steps.package.outputs.bundle }}/runtime-source-provenance.json
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: false
+
+  verify:
+    name: Observe the test-only Daylight Runtime on Linux x86_64
+    needs: [context, produce]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Floorp-Projects/Floorp-Runtime
+          ref: ${{ env.RUNTIME_SHA }}
+          path: runtime
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/workflows/scripts/
+            /.github/runtime-upstream.json
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - id: prereq
+        name: Check the exact verifier checkout and native dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
+            echo '::error::Linux native verification requires Linux x86_64' >&2
+            exit 1
+          fi
+          if [[ $(git -C runtime rev-parse HEAD) != "$RUNTIME_SHA" ||
+                $(git -C runtime rev-parse 'HEAD^{tree}') != "$RUNTIME_TREE" ]]; then
+            echo '::error::Linux verifier checkout differs from the approved Runtime commit/tree' >&2
+            exit 1
+          fi
+          if ! command -v gh > /dev/null; then
+            echo '::error::Linux artifact verification requires the GitHub CLI' >&2
+            exit 1
+          fi
+          if ! python3 -c 'import platform, sys, tarfile; sys.exit(platform.machine() != "x86_64" or not callable(tarfile.data_filter))'; then
+            echo '::error::Linux artifact verification requires x86_64 Python with tarfile.data_filter' >&2
+            exit 1
+          fi
+          printf 'directory=%s\n' "$(mktemp -d "$RUNNER_TEMP/linux-runtime.XXXXXXXX")" >> "$GITHUB_OUTPUT"
+      - id: archive
+        name: Download the original Actions ZIP
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_NAME: linux-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+          VERIFY_ROOT: ${{ steps.prereq.outputs.directory }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/download-run-artifact.py --archive "$ARTIFACT_NAME" "$VERIFY_ROOT/linux.zip"
+      - id: native
+        name: Verify provenance, native Runtime identity and XDG profile paths
+        shell: bash
+        env:
+          VERIFY_ROOT: ${{ steps.prereq.outputs.directory }}
+          BUILD_ID: ${{ needs.context.outputs.build_id }}
+          ARTIFACT_ID: ${{ steps.archive.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ steps.archive.outputs.artifact_digest }}
+          PRODUCER_ARTIFACT_ID: ${{ needs.produce.outputs.artifact_id }}
+          PRODUCER_ARTIFACT_DIGEST: ${{ needs.produce.outputs.artifact_digest }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ || "$ARTIFACT_ID" != "$PRODUCER_ARTIFACT_ID" ]]; then
+            echo '::error::Downloaded Linux artifact ID differs from the producer output' >&2
+            exit 1
+          fi
+          digest="${PRODUCER_ARTIFACT_DIGEST#sha256:}"
+          if [[ ! "$digest" =~ ^[0-9a-f]{64}$ || "$ARTIFACT_DIGEST" != "sha256:$digest" ]]; then
+            echo '::error::Downloaded Linux ZIP digest differs from the producer output' >&2
+            exit 1
+          fi
+          archive="$VERIFY_ROOT/linux.zip"
+          if ! python=$(type -P python3); then
+            echo '::error::Python disappeared before Linux native verification' >&2
+            exit 1
+          fi
+          clean_python=(env -i PATH=/usr/bin:/bin TMPDIR="$VERIFY_ROOT" "$python")
+          "${clean_python[@]}" .github/scripts/verify-runtime-source-provenance.py \
+            --archive "$archive" --pin runtime/.github/runtime-upstream.json --runtime-sha "$RUNTIME_SHA"
+          observation=$("${clean_python[@]}" runtime/.github/workflows/scripts/verify_runtime_product.py \
+            --artifact-zip "$archive" --flavor daylight --expected-build-id "$BUILD_ID" \
+            --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST" \
+            --output "$VERIFY_ROOT/runtime-product-observation.json")
+          printf '%s\n' "$observation" | tee "$VERIFY_ROOT/runtime-linux-observation.json"
+      - name: Keep the test native receipts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: linux-observation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ steps.prereq.outputs.directory }}/runtime-product-observation.json
+            ${{ steps.prereq.outputs.directory }}/runtime-linux-observation.json
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: false
+      - name: Apply the matching test MAR and reject both other products
+        shell: bash
+        env:
+          ARTIFACT_DIGEST: ${{ steps.archive.outputs.artifact_digest }}
+          VERIFY_ROOT: ${{ steps.prereq.outputs.directory }}
+        run: |
+          set -euo pipefail
+          python=$(type -P python3)
+          env -i PATH=/usr/bin:/bin TMPDIR="$VERIFY_ROOT" "$python" .github/scripts/staging_mar.py verify --platform linux --channel daylight --archive "$VERIFY_ROOT/linux.zip" --digest "$ARTIFACT_DIGEST" --output "$VERIFY_ROOT/mar-observation.json"
+      - name: Keep test update results
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: linux-mar-observation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.prereq.outputs.directory }}/mar-observation.json
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: false

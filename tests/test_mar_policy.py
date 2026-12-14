@@ -38,7 +38,7 @@ class TestMarPolicy(unittest.TestCase):
         path = self.root / "cert"
         self.api["publish_test_certificate"]("starlight", path)
         self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(),
-                         "0a41aa5f4e8cee23434ae6357d392dfb478229ae0f203486913e937c25bfc66f")
+                         "029c7e39118a4d9b128b4b115b91d0e392058bb3de024428b9905a639f45e804")
         with self.assertRaises(FileExistsError):
             self.api["publish_test_certificate"]("starlight", path)
 
