@@ -1,0 +1,159 @@
+# SPDX-License-Identifier: MPL-2.0
+name: Exercise the test MAR channel and signature matrix
+
+on:
+  push:
+    branches: [codex/mar-signing-matrix-01]
+
+permissions:
+  contents: read
+
+jobs:
+  fixture:
+    if: >-
+      github.repository == 'Floorp-Projects/Floorp-Signing-Validation' &&
+      github.repository_id == '1490041982' &&
+      github.event.repository.visibility == 'public' &&
+      github.event.created && !github.event.deleted && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Sign the positive, wrong channel and rollback test MARs
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import struct
+          import subprocess
+          from tempfile import TemporaryDirectory
+
+          source = '8f0c0fa0644ed8aa730e8f1c4646ad3fda0c6a51'
+          donors = {
+              'stable': ('TUFSMQAAAiQAAAAAAAACXAAAAAEAAAACAAABAAxvWY8A1AGR2Ef8wGJ0/m2ek98oNBeKb9/o/RV4PGW8Th1qQ6mel9jcvlDiG+pplp7DWiQTdpzQLB6xwHh8yHj1/+pIo+l4itNSFNHfTQ4HsXoCgIhjyTDON6fTrh4b4WHFulpfMJWnlrLe06ePtOOVXgmIeqJF85cBbIYOfBx27kuNM+73RAKjbPhIbaEBmCTXq0OnrjGBl0Vco1xb8iKGHLKNkaMXJNxUdqYrj0zKaVqqx7u3IT/PVpqJCH9u+rvixE+8Oq+tPbOBdMlhRT8j1ucuvl49IsIBZds7nd+kDv82Iy66RkjtZQKR9oBuDdMenDW2uYuu9pcGSHroDDAAAAABAAAAaAAAAAF0ZXN0LWZsb29ycC1zdGFibGUAOTk5LjAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD9N3pYWgAABObWtEYCACEBFgAAAHQv5aMBAB90eXBlICJjb21wbGV0ZSIKYWRkICJwcm9vZi50eHQiCgDxsqYPDhMBPAABOCAYKXcMH7bzfQEAAAAABFla/Td6WFoAAATm1rRGAgAhARYAAAB0L+WjAQAKbmV3IHN0YWJsZQoAAF47s6Ck40z7AAEjC8Ib/QkftvN9AQAAAAAEWVoAAAA0AAABiAAAAFgAAAGAdXBkYXRldjMubWFuaWZlc3QAAAAB4AAAAEQAAAGAcHJvb2YudHh0AA==', '1efcc48b43cafed2a30cae6cc2d4d744fc38c082e2a786c3220d48eb64ef09a7'),
+              'daylight': ('TUFSMQAAAigAAAAAAAACYAAAAAEAAAACAAABAE0oUSRaAsrvopMPw6SyGu+OwqDTs9D+lAVueUtUiSO09IUlIUsISVd6scEZAnaSLGOJDki4CvZee6KmY3twVXnMX5yds67PQnqlQLCj3SA6StY1ZzNEXwfpuHwH0JJRhzdKFuaAHDZ6wECzkrUYDY400fyO48N+dbP6bdkyv6ZxPH7s3HZpriW/XZvGR2BYx5PuEA/1UXajXItIwJPfg+6gWqG0cQZarPWI2y4rJ+MY+o99WiLYPzT/byfDFwiduXULNqjH2Z3L2uhppF7KpFz96AL7Tf73YehyAu8vPYkr2sLhWXnMGXKYDjzwoptr1AiJUaBeuyYAY3m0Py9rQrUAAAABAAAAaAAAAAF0ZXN0LWZsb29ycC1kYXlsaWdodAA5OTkuMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD9N3pYWgAABObWtEYCACEBFgAAAHQv5aMBAB90eXBlICJjb21wbGV0ZSIKYWRkICJwcm9vZi50eHQiCgDxsqYPDhMBPAABOCAYKXcMH7bzfQEAAAAABFla/Td6WFoAAATm1rRGAgAhARYAAAB0L+WjAQAMbmV3IGRheWxpZ2h0CgAAAACS2e+ZrUQzRgABJQ1xGcS2H7bzfQEAAAAABFlaAAAANAAAAYgAAABYAAABgHVwZGF0ZXYzLm1hbmlmZXN0AAAAAeAAAABIAAABgHByb29mLnR4dAA=', 'c41f560b3d0ea1fa1a08b3ae267f9b9b7e887716b22e41d011c692dc21f20ef3'),
+              'starlight': ('TUFSMQAAAigAAAAAAAACYAAAAAEAAAACAAABACyH5pKYhgGTHAhA1bcgMVS157aBgJNSzoPEDU7AuWzyjGjwZCIleTO6PPcVihcYodsQJ3x4wVECcVyI8eCZKjajvHzGYcX4gpUWag9jB4slKvo6xBaMGEA2FeBkkT4Hg7HAXLnA8RNZj7TdSLLEifXBbluC1Vwh8mFlozKSVcAV0mB+zGQmbv3WMx3LXI5V2WB8iVdzNS0DP6zjRoKVk1X+3bK6NmV3ULt4l+/W8Qr54KdWjmTkyofAmB3jJeNAetbmNfrRVOlWvbfLp/wz33nXdFPbIAfnlj/YeHrknlv2pg91f54EAigI23/kxXPt7sVxA/2/+gbJBEUG1iREXkYAAAABAAAAaAAAAAF0ZXN0LWZsb29ycC1zdGFybGlnaHQAOTk5LjAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD9N3pYWgAABObWtEYCACEBFgAAAHQv5aMBAB90eXBlICJjb21wbGV0ZSIKYWRkICJwcm9vZi50eHQiCgDxsqYPDhMBPAABOCAYKXcMH7bzfQEAAAAABFla/Td6WFoAAATm1rRGAgAhARYAAAB0L+WjAQANbmV3IHN0YXJsaWdodAoAAABkui3u+3qcsQABJg4IG+AEH7bzfQEAAAAABFlaAAAANAAAAYgAAABYAAABgHVwZGF0ZXYzLm1hbmlmZXN0AAAAAeAAAABIAAABgHByb29mLnR4dAA=', '0dc81979399e4a98eff9e7ee4f704983935ed2b293c90bb52248883341ad1025'),
+          }
+
+          def sha256(raw):
+              return 'sha256:' + hashlib.sha256(raw).hexdigest()
+
+          def marshal_parts(raw):
+              if len(raw) < 28 or raw[:4] != b'MAR1':
+                  raise ValueError('invalid fixture MAR header')
+              count, algorithm, length = struct.unpack_from('>III', raw, 16)
+              if (count, algorithm, length) != (1, 2, 256):
+                  raise ValueError('fixture requires one RSA-2048/SHA-384 signature')
+              end = 28 + length
+              blocks, size, kind = struct.unpack_from('>III', raw, end)
+              if blocks != 1 or kind != 1 or not 9 <= size <= 104 or end + 4 + size > len(raw):
+                  raise ValueError('invalid fixture Product Information Block')
+              return end, end + 12, end + 4 + size
+
+          def openssl(*args, **kwargs):
+              return subprocess.run(['openssl', *args], **kwargs)
+
+          def verify(key, mar, expected, temporary):
+              signature_end, start, end = marshal_parts(mar)
+              actual, separator, _ = mar[start:end].partition(b'\0')
+              if not separator or actual != expected.encode('ascii'):
+                  return False
+              data = temporary / 'verification-bytes'
+              signature = temporary / 'verification-signature'
+              data.write_bytes(mar[:28] + mar[signature_end:])
+              signature.write_bytes(mar[28:signature_end])
+              return openssl('dgst', '-sha384', '-verify', key, '-signature', signature, data,
+                             capture_output=True, check=False).returncode == 0
+
+          temp = Path(os.environ['RUNNER_TEMP'])
+          output = temp / 'signing-fixture-receipt'
+          output.mkdir()
+          produced = {}
+          targets = {}
+          with TemporaryDirectory(prefix='disposable-mar-test-keys-', dir=temp) as scratch:
+              directory = Path(scratch)
+              for product in ('stable', 'daylight', 'starlight'):
+                  encoded, donor_sha = donors[product]
+                  fixture = base64.b64decode(encoded, validate=True)
+                  assert sha256(fixture) == 'sha256:' + donor_sha
+                  private_key = directory / f'{product}.key'
+                  public_key = directory / f'{product}.pub'
+                  cert_path = output / f'{product}.der'
+                  openssl('req', '-x509', '-newkey', 'rsa:2048', '-noenc', '-days', '7',
+                          '-subj', f'/CN=Floorp {product} signing fixture/', '-keyout', private_key,
+                          '-outform', 'DER', '-out', cert_path, capture_output=True, check=True)
+                  with public_key.open('wb') as public:
+                      openssl('x509', '-inform', 'DER', '-in', cert_path, '-pubkey', '-noout', stdout=public, check=True)
+
+                  samples = {}
+                  for label in (*donors, 'downgrade'):
+                      owner = product if label == 'downgrade' else label
+                      channel = f'test-floorp-{owner}'
+                      version = '1.0' if label == 'downgrade' else '999.0'
+                      signed = bytearray(fixture)
+                      signature_end, start, end = marshal_parts(signed)
+                      info = (channel + '\0' + version + '\0').encode('ascii')
+                      if len(info) > end - start:
+                          raise ValueError('fixture product information is too long')
+                      signed[start:end] = info.ljust(end - start, b'\0')
+                      input_path = directory / 'signing-bytes'
+                      input_path.write_bytes(signed[:28] + signed[signature_end:])
+                      signature = openssl('dgst', '-sha384', '-sign', private_key, input_path,
+                                          capture_output=True, check=True).stdout
+                      if len(signature) != signature_end - 28:
+                          raise ValueError('signature size changed')
+                      signed[28:signature_end] = signature
+                      final = bytes(signed)
+                      if not verify(public_key, final, channel, directory):
+                          raise ValueError('signature or channel mismatch')
+                      damaged = final[:-1] + bytes([final[-1] ^ 1])
+                      if verify(public_key, damaged, channel, directory):
+                          raise ValueError('damaged bytes verified')
+                      mar_path = output / f'{product}-for-{label}.mar'
+                      mar_path.write_bytes(final)
+                      samples[label] = {
+                          'mar_name': mar_path.name, 'mar_size': len(final), 'mar_sha256': sha256(final),
+                          'channel': channel, 'version': version,
+                      }
+                      produced[product, label] = (public_key, final, channel)
+                  targets[product] = {
+                      'donor_sha256': 'sha256:' + donors[product][1],
+                      'certificate_sha256': sha256(cert_path.read_bytes()), 'samples': samples,
+                  }
+
+              for (signer, label), (public_key, final, channel) in produced.items():
+                  for other in donors:
+                      if other != signer and verify(produced[other, label][0], final, channel, directory):
+                          raise ValueError('a foreign key verified the sample')
+
+          receipt = {
+              'schema': 'floorp-mar-signing-matrix-v2', 'publication_authorized': False,
+              'source_fixture_runtime_sha': source,
+              'executor': {'repository': os.environ['GITHUB_REPOSITORY'],
+                           'workflow_path': '.github/workflows/mar-signing-fixture.yml',
+                           'workflow_sha': os.environ['GITHUB_WORKFLOW_SHA'],
+                           'run_id': int(os.environ['GITHUB_RUN_ID']),
+                           'run_attempt': int(os.environ['GITHUB_RUN_ATTEMPT'])},
+              'products': targets,
+          }
+          (output / 'fixture-receipt.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
+          for product, target in targets.items():
+              print(product, len(target['samples']), 'test MARs verified with the expected key and identifier')
+          PY
+      - name: Upload only public test outputs and receipt
+        id: fixture-artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: floorp-test-mar-matrix
+          path: |
+            ${{ runner.temp }}/signing-fixture-receipt/*.der
+            ${{ runner.temp }}/signing-fixture-receipt/*.mar
+            ${{ runner.temp }}/signing-fixture-receipt/fixture-receipt.json
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: false

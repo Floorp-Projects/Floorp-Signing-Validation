@@ -18,21 +18,28 @@ The source code is licensed under the [Mozilla Public License 2.0](LICENSE)
 
 ## Native snapshot validation
 
-The Windows and Linux workflows consume pinned Runtime commits from the official repository.
-A new, named validation branch starts one test build. The shared concurrency group serializes
-the builds. All Actions permissions are read-only. The ZIPs expire after one day. Treat them
-as unsigned test inputs. Never install them over an existing browser or use them in an offer.
+Each workflow requires the exact named branch to be created in this public repository.
+Windows and Linux jobs share a queue. The macOS workflow builds Intel and ARM serially
+using the preinstalled Xcode 27.2 SDK, combines both images from the same run and attempt,
+then uses two native runners to observe one verified universal image. The optimization
+override is local to this unsigned macOS exercise. No action is authorized to publish a release.
 
-The fixture in `.github/scripts/test-mar-49085692593.zip.b64` is the unmodified public
-[signing run](https://github.com/Floorp-Projects/Floorp-Signing-Validation/actions/runs/49085692593)
-artifact 16664052987 encoded as Base64. It contains three public DER certificates, three
-one-file signed test MARs and the non-publication receipt. No private keys are included.
-The producer binds a snapshot name and the corresponding single test certificate and MAR
-channel to a fresh build. The verifier checks the archive and source before native execution.
-It uses a temporary install directory with a marker file, requires the matching test update
-to succeed, and requires both foreign signatures to fail without changing the marker.
-This exercise does not certify elevation, platform signing or a production update.
+The current producer uses the unmodified public [fixture matrix](https://github.com/Floorp-Projects/Floorp-Signing-Validation/actions/runs/49310977132)
+artifact 16763199179 in `.github/scripts/test-mar-matrix-49310977132.zip.b64`.
+The ZIP includes three ephemeral public DER certificates, twelve signed one-file test MARs
+and their receipt. The private keys were discarded on the runner. The older 49085692593
+archive is retained solely for replay of historical verification. Generate new fixtures
+before expiry, verify all signatures independently, then update the ZIP and certificate
+digests in both build and verification jobs. Never use these test artifacts for distribution.
 
-Run `python -B -m unittest discover -s tests -v` with Python 3.12 and PyYAML for contract tests.
-Use actionlint on each workflow. Keep each native result and MAR report with its producer ZIP
-digest and its run and attempt numbers.
+Each native updater works in a temporary install directory. A matching offer must replace
+the marker. Both other products, a matching channel with each wrong key and an altered
+signature must return error 19. With a valid signature under the product's own key, each
+foreign channel must return error 22 and a downgrade must return 23. Every rejected update
+must leave the marker unchanged. Signing for release, elevation, notarization, and a
+complete product upgrade have separate acceptance criteria.
+
+Run `python -B -m unittest discover -s tests -v` with Python 3.12, OpenSSL 3 and PyYAML.
+Use actionlint with the hosted `xcode-27` label configured. Keep the original ZIPs, SHA-256
+digests and all observation receipts together with the workflow head, run and attempt.
+Native validation artifacts expire after one day.

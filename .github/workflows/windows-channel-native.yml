@@ -97,7 +97,7 @@ jobs:
           export GITHUB_WORKSPACE="$PWD" MOZ_BUILD_DATE="$BUILD_ID"
           export FLOORP_RUNTIME_VALIDATION_FLAVOR=starlight
           export FLOORP_RUNTIME_STAGING_MAR_CERT="$RUNNER_TEMP/test-public.der"
-          export FLOORP_RUNTIME_STAGING_MAR_CERT_SHA256=0a41aa5f4e8cee23434ae6357d392dfb478229ae0f203486913e937c25bfc66f
+          export FLOORP_RUNTIME_STAGING_MAR_CERT_SHA256=029c7e39118a4d9b128b4b115b91d0e392058bb3de024428b9905a639f45e804
           observed=$(python3 ../.github/scripts/staging_mar.py certificate --channel starlight --output "$FLOORP_RUNTIME_STAGING_MAR_CERT")
           test "$observed" = "$FLOORP_RUNTIME_STAGING_MAR_CERT_SHA256"
           for patch in .github/patches/upstream/*.patch; do
