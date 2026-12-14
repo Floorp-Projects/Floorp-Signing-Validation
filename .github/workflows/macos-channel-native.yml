@@ -1,8 +1,8 @@
-name: Observe pinned Starlight universal test DMG
+name: Observe staged Starlight universal test DMG
 
 "on":
   push:
-    branches: [codex/mac-observe-139-r3]
+    branches: [codex/mac-observe-139-r4]
 permissions: {}
 concurrency:
   group: starlight-macos-validation
@@ -96,11 +96,31 @@ jobs:
             exit 1
           fi
           test "$(git -C runtime hash-object .github/workflows/scripts/verify_macos_runtime_product.py)" = 8263eaee1d6596040874b705c338131f318a2a07
-          python3 runtime/.github/workflows/scripts/verify_macos_runtime_product.py \
+          echo "389f2861c2c903ed5f2f1282dc3a14b0cdf8b4abae006e035fa03e43648a5217  $RUNNER_TEMP/universal/floorp-macOS-universal-moz-artifact.dmg" | shasum -a 256 -c -
+          test "$(git hash-object .github/scripts/verify_staged_macos.py)" = 5f7ebdc198a3693d6c4525261136bcdf7bb6b6a0
+          export PYTHONPATH="$PWD/runtime/.github/workflows/scripts"
+          python3 .github/scripts/verify_staged_macos.py \
             --dmg "$RUNNER_TEMP/universal/floorp-macOS-universal-moz-artifact.dmg" \
             --arch "$ARCH" --flavor starlight --expected-build-id "$BUILD_ID" \
             --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST" \
-            --output "$RUNNER_TEMP/runtime-product-observation.json"
+            --output "$RUNNER_TEMP/runtime-product-observation.json" &
+          verifier=$!
+          (
+            for delay in 35 40 50 60 50; do
+              sleep "$delay"
+              if ! kill -0 "$verifier" 2>/dev/null; then exit 0; fi
+              if pid=$(pgrep -n -P "$verifier" -x floorp); then
+                echo "Sampling the verified app during slow launch"
+                /usr/bin/sample "$pid" 1 10 -file "$RUNNER_TEMP/slow-launch.txt" >/dev/null 2>&1 || continue
+                awk '/^Call graph:/ {p=1} p && ++n <= 46 {print substr($0,1,170)}' "$RUNNER_TEMP/slow-launch.txt"
+              fi
+            done
+          ) &
+          monitor=$!
+          result=0
+          wait "$verifier" || result=$?
+          kill "$monitor" 2>/dev/null || true
+          exit "$result"
       - name: Keep the native observation
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
