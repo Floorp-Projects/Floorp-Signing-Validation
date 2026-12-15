@@ -18,8 +18,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-RUNTIME_COMMIT = "45f5d6fbe688bef14684375c58167316203cf4df"
-RUNTIME_TREE = "2ad384632ebc11581486db44c2511c874035654f"
+RUNTIME_COMMIT = "89636e493a61cfabe77203fbedafba3f2c6c5cb0"
+RUNTIME_TREE = "10f49f5a1182f24827c30f49a8aecf304f9bf543"
 SDK_VERSION = "27.2"
 XCODE_BUILD = "27B52"
 DMG_NAME = "floorp-macOS-universal-moz-artifact.dmg"

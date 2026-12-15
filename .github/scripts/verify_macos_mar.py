@@ -14,8 +14,8 @@ from tempfile import TemporaryDirectory
 
 from staging_mar import PIN, apply_fixture, native_trials, publish_test_certificate
 
-RUNTIME_SHA = "45f5d6fbe688bef14684375c58167316203cf4df"
-RUNTIME_TREE = "2ad384632ebc11581486db44c2511c874035654f"
+RUNTIME_SHA = "89636e493a61cfabe77203fbedafba3f2c6c5cb0"
+RUNTIME_TREE = "10f49f5a1182f24827c30f49a8aecf304f9bf543"
 UPSTREAM_SHA = "d16cf53fe0e6733c8d21820ab3c2c8eb59acf8df"
 PRODUCT = "daylight"
 BUNDLE = "app.floorp.FloorpDaylight"

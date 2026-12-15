@@ -7,8 +7,10 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / ".github/scripts"
-RUNTIME = "45f5d6fbe688bef14684375c58167316203cf4df"
-TREE = "2ad384632ebc11581486db44c2511c874035654f"
+RUNTIME = "89636e493a61cfabe77203fbedafba3f2c6c5cb0"
+TREE = "10f49f5a1182f24827c30f49a8aecf304f9bf543"
+OTHER_RUNTIME = "45f5d6fbe688bef14684375c58167316203cf4df"
+OTHER_TREE = "2ad384632ebc11581486db44c2511c874035654f"
 sys.path.insert(0, str(SCRIPTS))
 
 
@@ -16,7 +18,7 @@ class DaylightController(unittest.TestCase):
     def test_exact_source_and_read_only_triggers(self):
         for os in ("macos", "windows", "linux"):
             with self.subTest(platform=os):
-                attempt = "02" if os == "macos" else "01"
+                attempt = "03" if os == "macos" else "01"
                 suffix = "macos" if os == "macos" else f"{os}-daylight"
                 source = (
                     ROOT / f".github/workflows/{suffix}-channel-native.yml"
@@ -26,7 +28,9 @@ class DaylightController(unittest.TestCase):
                     spec["on"],
                     {
                         "push": {
-                            "branches": [f"codex/{os}-channel-unsigned-daylight-{attempt}"],
+                            "branches": [
+                                f"codex/{os}-channel-unsigned-daylight-{attempt}"
+                            ],
                         }
                     },
                 )
@@ -46,7 +50,10 @@ class DaylightController(unittest.TestCase):
                     "github.repository == 'Floorp-Projects/Floorp-Signing-Validation'",
                 ]:
                     self.assertIn(required, spec["jobs"]["context"]["if"])
-                for item in (RUNTIME, TREE, "daylight", "github.run_attempt"):
+                pinned = (
+                    (RUNTIME, TREE) if os == "macos" else (OTHER_RUNTIME, OTHER_TREE)
+                )
+                for item in (*pinned, "daylight", "github.run_attempt"):
                     self.assertIn(item, source)
                 for forbidden in (
                     "secrets.",

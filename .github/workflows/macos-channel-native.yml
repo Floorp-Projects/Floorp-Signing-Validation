@@ -2,7 +2,7 @@ name: Daylight macOS validation
 
 "on":
   push:
-    branches: [codex/macos-channel-unsigned-daylight-02]
+    branches: [codex/macos-channel-unsigned-daylight-03]
 
 permissions: {}
 
@@ -32,7 +32,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF" == refs/heads/codex/macos-channel-unsigned-daylight-02 ]] || exit 1
+          [[ "$GITHUB_REF" == refs/heads/codex/macos-channel-unsigned-daylight-03 ]] || exit 1
           phase=package
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
           if ! build_id=$(jq -er --arg head "$GITHUB_SHA" --arg id "$GITHUB_RUN_ID" \
@@ -65,7 +65,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: Floorp-Projects/Floorp-Runtime
-          ref: 45f5d6fbe688bef14684375c58167316203cf4df
+          ref: 89636e493a61cfabe77203fbedafba3f2c6c5cb0
           path: runtime
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -123,7 +123,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: Floorp-Projects/Floorp-Runtime
-          ref: 45f5d6fbe688bef14684375c58167316203cf4df
+          ref: 89636e493a61cfabe77203fbedafba3f2c6c5cb0
           path: runtime
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -195,7 +195,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: Floorp-Projects/Floorp-Runtime
-          ref: 45f5d6fbe688bef14684375c58167316203cf4df
+          ref: 89636e493a61cfabe77203fbedafba3f2c6c5cb0
           path: runtime
           sparse-checkout: .github/workflows/scripts
           persist-credentials: false
@@ -224,7 +224,7 @@ jobs:
             echo '::error::Expected a native process without Rosetta translation' >&2
             exit 1
           fi
-          if [[ $(git -C runtime rev-parse 'HEAD^{tree}') != 2ad384632ebc11581486db44c2511c874035654f ]]; then
+          if [[ $(git -C runtime rev-parse 'HEAD^{tree}') != 10f49f5a1182f24827c30f49a8aecf304f9bf543 ]]; then
             echo '::error::Runtime verifier source tree differs from the approved candidate' >&2
             exit 1
           fi
